@@ -780,7 +780,7 @@ export const SvgPreview = React.forwardRef<
   } & React.SVGProps<SVGSVGElement>
 >(
   (
-    { src, children, height = 24, width = 24, showGrid = false, ...props },
+    { src, children, height = 24, width = 24, showGrid = false, strokeWidth = 2, ...props },
     ref,
   ) => {
     const subGridSize =
@@ -812,7 +812,7 @@ export const SvgPreview = React.forwardRef<
         viewBox={`0 0 ${width} ${height}`}
         fill="none"
         stroke="currentColor"
-        strokeWidth={2}
+        strokeWidth={strokeWidth}
         strokeLinecap="round"
         strokeLinejoin="round"
         {...props}
@@ -832,7 +832,7 @@ export const SvgPreview = React.forwardRef<
         )}
         <Shadow
           paths={paths}
-          strokeWidth={4}
+          strokeWidth={Number(strokeWidth) + 2}
           stroke="#777"
           radius={1}
           strokeOpacity={0.15}
@@ -841,7 +841,7 @@ export const SvgPreview = React.forwardRef<
           paths={paths}
           stroke="red"
           strokeOpacity={0.75}
-          strokeWidth={4}
+          strokeWidth={Number(strokeWidth) + 2}
         />
         <Handles
           paths={paths}

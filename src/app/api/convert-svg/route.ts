@@ -1,39 +1,50 @@
-import { auth } from "@/lib/auth";
 import { NextResponse } from "next/server";
+import { ConversionError, convertWithInkscape, MAX_SVG_BYTES } from "@/lib/server/local-inkscape";
 
-export const POST = auth(async function GET(req) {
-  if (!req.auth) {
-    return NextResponse.json({ message: "Not authenticated" }, { status: 401 });
+export const runtime = "nodejs";
+const loopback = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i;
+
+async function readSvg(request: Request): Promise<string> {
+  const length = Number(request.headers.get("content-length") ?? 0);
+  if (length > MAX_SVG_BYTES) throw new ConversionError("SVG exceeds the 64 KB limit.", 413);
+  const reader = request.body?.getReader();
+  if (!reader) throw new ConversionError("Missing SVG.");
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > MAX_SVG_BYTES) {
+        await reader.cancel();
+        throw new ConversionError("SVG exceeds the 64 KB limit.", 413);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
   }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
-  if (JSON.parse(req.auth?.user?.image || "{}").role !== "admin") {
-    return NextResponse.json(
-      { message: "You are not role admin" },
-      { status: 403 },
-    );
+export async function POST(request: Request) {
+  try {
+    const host = request.headers.get("host") ?? "";
+    const origin = request.headers.get("origin");
+    if (!loopback.test(host) ||
+      (origin !== null && origin !== `http://${host}` && origin !== `https://${host}`) ||
+      ["cross-site", "same-site"].includes(request.headers.get("sec-fetch-site") ?? "")) {
+      throw new ConversionError("The SVG engine is available only from this local Studio.", 403);
+    }
+    const svg = await readSvg(request);
+    const output = await convertWithInkscape(svg, new URL(request.url).searchParams.get("actions"));
+    return new NextResponse(output, {
+      headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox" },
+    });
+  } catch (err) {
+    const error = err instanceof ConversionError ? err : new ConversionError("SVG conversion failed.", 500);
+    return NextResponse.json({ message: error.message }, { status: error.status });
   }
-
-  const url = new URL(`${process.env.HOOK_URL}/convert-svg`);
-  url.searchParams.set("actions", req.nextUrl.searchParams.get("actions")!);
-
-  if (!process.env.HOOK_SIGNATURE) {
-    return NextResponse.json(
-      { message: "Hook signature is not set" },
-      { status: 500 },
-    );
-  }
-
-  const externalResponse = await fetch(url, {
-    method: "POST",
-    body: await req.text(),
-    headers: {
-      "X-Hook-Signature": process.env.HOOK_SIGNATURE,
-    },
-  });
-
-  const response = new NextResponse(await externalResponse.text(), {
-    status: externalResponse.status,
-  });
-  response.headers.set("Content-Type", "image/svg+xml");
-  return response;
-}) as any;
+}

@@ -1,4 +1,4 @@
-import memoize from "lodash/memoize";
+import { convertSvg } from "@/lib/convert-svg";
 import { format } from "@/lib/format";
 import { Path } from "@/lib/get-paths";
 import { getPaths } from "@/lib/get-paths";
@@ -11,21 +11,12 @@ async function _cut(svg: string, selected: Path[]) {
   const height = parseInt(svg.match(/height="(\d+)"/)?.[1] ?? "24");
   const width = parseInt(svg.match(/width="(\d+)"/)?.[1] ?? "24");
 
-  const url = new URL(`${global?.window?.location?.origin}/api/convert-svg`);
-  url.searchParams.append(
-    "actions",
-    [
-      "select-by-selector:.mask",
-      "object-stroke-to-path",
-      "path-combine",
-      "select-all",
-      "path-cut",
-    ].join(","),
-  );
+  const base = getPaths(svg).filter(({ c }) =>
+    selected.every((s) => !(s.c.id === c.id && s.c.idx === c.idx)));
+  if (!selected.length || !base.length) return svg;
 
-  const inkscapeOutput = await fetch(url, {
-    method: "POST",
-    body: `
+  const inkscapeOutput = await convertSvg(
+    `
         <svg
           xmlns="http://www.w3.org/2000/svg"
           width="${width}"
@@ -37,10 +28,7 @@ async function _cut(svg: string, selected: Path[]) {
           stroke-linecap="round"
           stroke-linejoin="round"
         >
-          <path d="${getPaths(svg)
-            .filter(({ c }) =>
-              selected.every((s) => !(s.c.id === c.id && s.c.idx === c.idx)),
-            )
+          <path d="${base
             .map(({ d }) => d)
             .join(" ")}" />
           ${selected
@@ -51,10 +39,11 @@ async function _cut(svg: string, selected: Path[]) {
             .join("\n")}
         </svg>
       `,
-  }).then((r) => r.text());
+    ["select-by-selector:.mask", "object-stroke-to-path", "path-combine", "select-all", "path-cut"],
+  );
 
   if (format(inkscapeOutput) === emptyState) {
-    throw new Error(inkscapeOutput);
+    throw new Error("Inkscape returned no geometry.");
   }
 
   return format(
@@ -66,7 +55,4 @@ async function _cut(svg: string, selected: Path[]) {
   );
 }
 
-export const cut = memoize(
-  _cut,
-  (svg, selected) => `${svg}:${selected.map((s) => `${s.d}`).join("")}`,
-);
+export const cut = _cut;

@@ -18,8 +18,10 @@ const getDistance = (a: Point, b: Point) =>
 export const SvgEditor = ({
   src,
   onChange,
+  previewStrokeWidth = 2,
 }: {
   src: string;
+  previewStrokeWidth?: number;
   onChange: (svg: string) => unknown;
 }) => {
   const [selected, onSelectionChange] = useSelection();
@@ -762,6 +764,7 @@ export const SvgEditor = ({
         height={height}
         width={width}
         className="h-full w-full"
+        strokeWidth={previewStrokeWidth}
       >
         <filter id="shadow" color-interpolation-filters="sRGB">
           <feDropShadow dx="2" dy="2" stdDeviation="3" flood-opacity="0.5" />
@@ -780,7 +783,7 @@ export const SvgEditor = ({
               <path
                 d={paths.find((p) => p.c.id === id && p.c.idx === idx)?.d ?? ""}
                 stroke="white"
-                strokeWidth={2.25}
+                strokeWidth={previewStrokeWidth + 0.25}
               />
             </React.Fragment>
           ))}

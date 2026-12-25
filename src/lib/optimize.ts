@@ -107,6 +107,7 @@ const mergePaths = (svg: string, maxDistance = 0.01) => {
       }
     }
   }
+  data.children = data.children.filter((node) => !!node.name);
   return stringify(data);
 };
 
@@ -119,11 +120,9 @@ const getLinesAndPoints = (children: INode[]) => {
   }[] = [];
   const points: (Point & { id: number; idx: number })[] = [];
   for (let i = 0; i < children.length; i++) {
-    const command = commander(
-      children[i].name === "path"
-        ? children[i].attributes.d
-        : toPath(children[i]),
-    );
+    const d = children[i].name === "path" ? children[i].attributes.d : toPath(children[i]);
+    if (!d) continue;
+    const command = commander(d);
     let prevPoint: Point;
     let nextPoint: Point;
     for (let i2 = 0; i2 < command.segments.length; i2++) {

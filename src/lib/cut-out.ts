@@ -1,6 +1,6 @@
-import memoize from "lodash/memoize";
+import { convertSvg } from "@/lib/convert-svg";
 import { format } from "@/lib/format";
-import { Path,getPaths } from "@/lib/get-paths";
+import { Path, getPaths } from "@/lib/get-paths";
 import { isDistanceSmaller } from "@/lib/is-distance-smaller";
 import { nodesToSvg } from "@/lib/nodes-to-svg";
 import { optimize } from "@/lib/optimize";
@@ -13,21 +13,12 @@ async function _cutOut(svg: string, selected: Path[]) {
   const height = parseInt(svg.match(/height="(\d+)"/)?.[1] ?? "24");
   const width = parseInt(svg.match(/width="(\d+)"/)?.[1] ?? "24");
 
-  const url = new URL(`${global?.window?.location?.origin}/api/convert-svg`);
-  url.searchParams.append(
-    "actions",
-    [
-      "select-by-selector:.mask",
-      "object-stroke-to-path",
-      "path-combine",
-      "select-all",
-      "path-cut",
-    ].join(","),
-  );
+  const base = getPaths(svg).filter(({ c }) =>
+    selected.every((s) => !(s.c.id === c.id && s.c.idx === c.idx)));
+  if (!selected.length || !base.length) return svg;
 
-  const inkscapeOutput = await fetch(url, {
-    method: "POST",
-    body: `
+  const inkscapeOutput = await convertSvg(
+    `
         <svg
           xmlns="http://www.w3.org/2000/svg"
           width="${width}"
@@ -39,10 +30,7 @@ async function _cutOut(svg: string, selected: Path[]) {
           stroke-linecap="round"
           stroke-linejoin="round"
         >
-          <path d="${getPaths(svg)
-            .filter(({ c }) =>
-              selected.some((s) => !(s.c.id === c.id && s.c.idx === c.idx)),
-            )
+          <path d="${base
             .map(({ d }) => d)
             .join(" ")}" />
           ${selected
@@ -53,22 +41,23 @@ async function _cutOut(svg: string, selected: Path[]) {
             .join("\n")}
         </svg>
       `,
-  }).then((r) => r.text());
+    ["select-by-selector:.mask", "object-stroke-to-path", "path-combine", "select-all", "path-cut"],
+  );
 
   if (format(inkscapeOutput) === emptyState) {
-    throw new Error(inkscapeOutput);
+    throw new Error("Inkscape returned no geometry.");
   }
 
-  const selectionPoints = selected.flatMap((p) => pathToPoints(p));
+  const selectionPoints = selected.flatMap((p) => pathToPoints(p, 0.15));
 
   return optimize(
     nodesToSvg(
       [
         ...getPaths(format(inkscapeOutput)).filter(
           (path) =>
-            !pathToPoints(path).some((point) =>
+            !pathToPoints(path, 0.15).some((point) =>
               selectionPoints.some((selectionPoint) =>
-                isDistanceSmaller(point, selectionPoint, 3.9),
+                isDistanceSmaller(point, selectionPoint, 3.95),
               ),
             ),
         ),
@@ -80,7 +69,4 @@ async function _cutOut(svg: string, selected: Path[]) {
   );
 }
 
-export const cutOut = memoize(
-  _cutOut,
-  (svg, selected) => `${svg}:${selected.map((s) => `${s.d}`).join("")}`,
-);
+export const cutOut = _cutOut;

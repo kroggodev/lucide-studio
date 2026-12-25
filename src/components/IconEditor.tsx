@@ -3,7 +3,7 @@ import Editor from "react-simple-code-editor";
 import { SvgEditor } from "./SvgEditor";
 import { highlight } from "@/lib/highlight";
 import { optimize } from "@/lib/optimize";
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { format } from "@/lib/format";
 import { Label } from "./ui/label";
 import {
@@ -29,7 +29,7 @@ import {
 import { toast } from "sonner";
 import { cutOut } from "@/lib/cut-out";
 import { cut } from "@/lib/cut";
-import { useSession } from "next-auth/react";
+import { PixelPreview, PREVIEW_MODES, type PreviewMode } from "./PixelPreview";
 import { INode } from "svgson";
 import { nodesToSvg } from "@/lib/nodes-to-svg";
 import { pathToPathNode } from "@/lib/path-to-path-node";
@@ -40,7 +40,10 @@ interface IconEditorProps {
 }
 
 export const IconEditor = ({ value, onChange }: IconEditorProps) => {
-  const session = useSession();
+  const [previewMode, setPreviewMode] = useState<PreviewMode>("medium");
+  const [processing, setProcessing] = useState(false);
+  const currentValue = useRef(value);
+  currentValue.current = value;
   const [, setName] = useQueryState("name");
   const [focus, setFocus] = useState(false);
   const [selected, setSelected] = useSelection();
@@ -99,16 +102,50 @@ export const IconEditor = ({ value, onChange }: IconEditorProps) => {
     setSelected(newSelection);
   });
 
+  const runCut = async (operation: typeof cut) => {
+    if (processing || !selected.length) return;
+    const original = value;
+    setProcessing(true);
+    const cutters = getPaths(original).filter((path) => selected.some((selection) =>
+      path.c.id === selection.c.id && path.c.idx === selection.c.idx));
+    const promise = operation(original, cutters);
+    toast.promise(promise, {
+      loading: "Processing SVG...",
+      success: "SVG processed successfully!",
+      error: (error) => error instanceof Error ? error.message : "SVG processing failed.",
+    });
+    try {
+      const result = await promise;
+      if (currentValue.current === original) {
+        onChange(result);
+        setSelected([]);
+      }
+    } catch { /* Keep the original icon on error. */ }
+    finally { setProcessing(false); }
+  };
+
   return (
     <div className="flex gap-5 flex-col lg:flex-row">
       <div className="flex flex-col gap-1.5 h-[min-content] w-full lg:w-[480px]">
         <Label asChild>
           <span>Preview</span>
         </Label>
-        <ContextMenu>
+        <div role="group" aria-label="Preview mode" className="grid grid-cols-4 gap-1 rounded-lg border p-1 bg-muted/40">
+          {PREVIEW_MODES.map(({ id, label, detail }) => (
+            <button key={id} type="button" aria-pressed={previewMode === id}
+              onClick={() => setPreviewMode(id)}
+              className={`rounded-md px-1 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${previewMode === id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground"}`}>
+              {label}<span className="block text-[10px] font-normal text-muted-foreground">{detail}</span>
+            </button>
+          ))}
+        </div>
+        {previewMode === "pixel" ? (
+          <PixelPreview value={nextValue || value} />
+        ) : <ContextMenu>
           <ContextMenuTrigger>
             <SvgEditor
               src={nextValue || value}
+              previewStrokeWidth={PREVIEW_MODES.find((mode) => mode.id === previewMode)?.width ?? 2}
               onChange={(value) => {
                 setNextValue(undefined);
                 onChange(format(value));
@@ -252,53 +289,29 @@ export const IconEditor = ({ value, onChange }: IconEditorProps) => {
                   Circlify
                 </ContextMenuItem>
               )}
-            {JSON.parse(session.data?.user?.image || "{}").role === "admin" && (
-              <>
-                <ContextMenuItem
-                  className="gap-1.5"
-                  disabled={!selected.length}
-                  onClick={async () => {
-                    // @ts-ignore
-                    const promise = cutOut(value, selected);
-                    toast.promise(promise, {
-                      loading: "Processing SVG...",
-                      success: "SVG processed successfully!",
-                      error: "An error occurred while processing the SVG.",
-                    });
-                    onChange(await promise);
-                    setSelected([]);
-                  }}
-                >
-                  <TypeOutlineIcon />
-                  Cutout
-                </ContextMenuItem>
-                <ContextMenuItem
-                  className="gap-1.5"
-                  disabled={!selected.length}
-                  onClick={async () => {
-                    // @ts-ignore
-                    const promise = cut(value, selected);
-                    toast.promise(promise, {
-                      loading: "Processing SVG...",
-                      success: "SVG processed successfully!",
-                      error: "An error occurred while processing the SVG.",
-                    });
-                    onChange(await promise);
-                    setSelected([]);
-                  }}
-                >
-                  <ScissorsIcon />
-                  Cut
-                </ContextMenuItem>
-              </>
-            )}
+            <ContextMenuItem
+              className="gap-1.5"
+              disabled={!selected.length || processing}
+              onClick={() => runCut(cutOut)}
+            >
+              <TypeOutlineIcon />
+              Cutout
+            </ContextMenuItem>
+            <ContextMenuItem
+              className="gap-1.5"
+              disabled={!selected.length || processing}
+              onClick={() => runCut(cut)}
+            >
+              <ScissorsIcon />
+              Cut
+            </ContextMenuItem>
           </ContextMenuContent>
-        </ContextMenu>
+        </ContextMenu>}
         <span className="text-xs text-muted-foreground hidden lg:inline-block">
-          Tip:{" "}
+          {previewMode === "pixel" ? "Raster preview at the original pixel size. Select a stroke view to edit paths." : <>Tip:{" "}
           {selected.length
             ? "Shift-click to add or remove segments from the selection."
-            : "Shift-click to select the full element."}
+            : "Shift-click to select the full element."}</>}
         </span>
       </div>
       <div className="relative flex flex-col gap-1.5 w-full">

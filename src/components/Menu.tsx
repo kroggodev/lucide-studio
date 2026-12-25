@@ -21,7 +21,6 @@ import {
   CropIcon,
   DownloadIcon,
   DraftingCompassIcon,
-  ExternalLinkIcon,
   FlipHorizontalIcon,
   FlipVerticalIcon,
   FolderUpIcon,
@@ -111,7 +110,7 @@ export const Menu = ({
   undo: () => void;
   redo: () => void;
   isMac: boolean;
-  setValue: (value: string) => void;
+  setValue: (value: string | ((old: string) => string)) => void;
 }) => {
   const [name, setName] = useQueryState("name");
   const isFullscreen = useIsFullscreen();
@@ -211,23 +210,24 @@ export const Menu = ({
               <DraftingCompassIcon />
               Arcify
             </MenubarItem>
-            {JSON.parse(session.data?.user?.image || "{}").role === "admin" && (
-              <MenubarItem
-                onClick={async () => {
-                  const promise = offify(value);
-                  toast.promise(promise, {
-                    loading: "Processing SVG...",
-                    success: "SVG processed successfully!",
-                    error: "An error occurred while processing the SVG.",
-                  });
-                  setValue(await promise);
-                }}
-                className="gap-1.5"
-              >
-                <CircleOffIcon />
-                Offify
-              </MenubarItem>
-            )}
+            <MenubarItem
+              onClick={async () => {
+                const promise = offify(value);
+                toast.promise(promise, {
+                  loading: "Processing SVG...",
+                  success: "SVG processed successfully!",
+                  error: (error) => error instanceof Error ? error.message : "SVG processing failed.",
+                });
+                try {
+                  const result = await promise;
+                  setValue((current) => current === value ? result : current);
+                } catch { /* The toast reports the error; keep the icon intact. */ }
+              }}
+              className="gap-1.5"
+            >
+              <CircleOffIcon />
+              Offify
+            </MenubarItem>
             <MenubarSeparator />
             <MenubarItem
               onClick={() => setValue(flip(value, "horizontal"))}
@@ -290,18 +290,6 @@ export const Menu = ({
                 </MenubarRadioGroup>
               </MenubarSubContent>
             </MenubarSub>
-            <MenubarItem
-              onClick={() => {
-                window.open(
-                  `https://lucide.dev/api/gh-icon/dpi/24/${Buffer.from(value).toString("base64")}.svg`,
-                  "_blank",
-                );
-              }}
-              className="gap-1.5"
-            >
-              <ExternalLinkIcon />
-              Open DPI preview
-            </MenubarItem>
           </MenubarContent>
         </MenubarMenu>
         <MenubarMenu>
