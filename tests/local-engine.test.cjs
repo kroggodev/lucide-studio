@@ -55,7 +55,7 @@ after(async () => {
 });
 test("local editor is available without GitHub credentials", async () => {
   const html = await nativeFetch(origin).then(res => res.text());
-  for (const label of ["Thin", "Medium", "Thick", "Pixels"]) assert.ok(html.includes(label));
+  for (const label of ["Thin", "Medium", "Thick", "Pixels", "More"]) assert.ok(html.includes(label));
   assert.ok(html.includes('stroke-width="2"'));
   assert.ok(html.includes('aria-pressed="true"'));
   assert.ok(!html.includes("analytics.lucide.dev"));
@@ -146,4 +146,162 @@ test("all vector preview widths keep the same geometry and colors", () => {
     assert.ok(html.includes(paths[0].d));
   }
   assert.ok(source.includes('stroke-width="2"'));
+});
+
+const { createVariantSession, CORNER_PLACEMENTS, CORNER_CLEARANCE } = require("../src/lib/variants.ts");
+const { VARIANT_MODIFIERS } = require("../src/lib/variant-modifiers.ts");
+const { getNodes } = require("../src/lib/get-paths.ts");
+const { pathToPoints } = require("../src/lib/path-to-points.ts");
+const rectFixture = svg('<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 10h10"/><path d="M7 14h6"/>');
+const framed = svg('<rect x="3" y="3" width="18" height="18" rx="3"/>');
+const byModifier = (variants, modifier) => variants.find(variant => variant.modifier === modifier);
+const distance = (p, center) => Math.hypot(p.x-center.x,p.y-center.y);
+
+test("50 independent modifier templates are valid, unique and compact", () => {
+  assert.equal(VARIANT_MODIFIERS.length, 50);
+  assert.equal(new Set(VARIANT_MODIFIERS.map(m => m.id)).size, VARIANT_MODIFIERS.length);
+  for (const m of VARIANT_MODIFIERS) {
+    const paths = getPaths(svg(m.paths.map(d => `<path d="${d}"/>`).join("")));
+    assert.ok(paths.length > 0, m.id);
+    for (const path of paths) {
+      for (const point of pathToPoints(path, 0.1)) {
+        assert.ok(distance(point, {x:0,y:0}) <= 4.5, `${m.id} exceeds modifier footprint: ${JSON.stringify(point)}`);
+      }
+    }
+  }
+});
+test("More recognizes a real enclosing frame and replaces interior artwork", () => {
+  const session = createVariantSession(rectFixture);
+  assert.equal(session.center.length, 50);
+  const plus = byModifier(session.center, "plus");
+  const nodes = getNodes(plus.svg);
+  assert.equal(nodes.filter(n => n.name === "rect").length, 1);
+  assert.equal(nodes.filter(n => n.name === "path").length, 2);
+  assert.ok(nodes.some(n => n.attributes.d === "M9 12H15"));
+  assert.ok(nodes.some(n => n.attributes.d === "M12 9V15"));
+  assert.equal(session.source, rectFixture);
+});
+test("More only offers centered replacement when an enclosing outline exists", () => {
+  assert.equal(createVariantSession(svg('<path d="M3 12H21"/><path d="M12 3V21"/>')).center.length, 0);
+  assert.equal(createVariantSession(svg('<path d="M3 3H21V21H3"/>')).center.length, 0);
+  assert.equal(createVariantSession(svg('<circle cx="12" cy="12" r="9"/><path d="M10 10h4"/>')).center.length, 50);
+  assert.equal(createVariantSession(svg('<polygon points="3 3 21 3 21 21 3 21"/><path d="M10 10h4"/>')).center.length,50);
+  assert.equal(createVariantSession(svg('<circle cx="12" cy="12" r="5"/>')).center.length,0);
+});
+test("corner variants use true path cuts, preserve distant geometry, and reuse one native request", async () => {
+  const session = createVariantSession(rectFixture);
+  let requests = 0;
+  const previousFetch = global.fetch;
+  global.fetch = (url, init) => { requests++; return previousFetch(url,init); };
+  try {
+    const promise = session.corner("bottom-right");
+    assert.equal(session.corner("bottom-right"), promise);
+    const variants = await promise;
+    assert.equal(variants.length, 50);
+    assert.equal(requests, 1);
+    const dot = byModifier(variants, "dot");
+    const paths = getPaths(dot.svg);
+    assert.ok(paths.some(p => near(p.prev.y,10) && near(p.next.y,10) && near(p.prev.x,7) && near(p.next.x,17)), "untouched interior should remain exact");
+    const anchor = {x:18,y:18};
+    const basePaths = paths.filter(p => !(distance(p.prev,anchor)<0.1 && distance(p.next,anchor)<0.1));
+    assert.ok(basePaths.length >= 4);
+    assert.ok(basePaths.some(p => p.type === "curve" || p.type === "arc"));
+    for (const p of basePaths)
+      for (const point of pathToPoints(p,0.1))
+        assert.ok(distance(point,anchor) >= CORNER_CLEARANCE - 0.08, JSON.stringify(point));
+    for (const variant of variants) {
+      assert.ok(variant.svg.includes('stroke-width="2"'));
+      assert.ok(!/<(?:mask|clipPath|image|use)\b|transform=/.test(variant.svg));
+      assert.ok(getPaths(variant.svg).length > basePaths.length);
+    }
+    await session.corner("bottom-right");
+    assert.equal(requests, 1, "reopening same position must not run Inkscape again");
+  } finally { global.fetch = previousFetch; }
+});
+test("four corner positions plus a center generate 250 unique variants around one framed icon", async () => {
+  const session = createVariantSession(framed);
+  const groups = await Promise.all(CORNER_PLACEMENTS.map(p => session.corner(p)));
+  const all = [...groups.flat(), ...session.center];
+  assert.equal(all.length, 250);
+  assert.equal(new Set(all.map(v => v.id)).size, 250);
+  assert.equal(new Set(all.map(v => v.svg)).size, 250);
+  const expected = {
+    "bottom-right": [18,18], "bottom-left": [6,18], "top-right": [18,6], "top-left": [6,6],
+  };
+  for (const [i, variants] of groups.entries()) {
+    const [x,y] = expected[CORNER_PLACEMENTS[i]];
+    const plus = byModifier(variants,"plus");
+    const paths = getPaths(plus.svg);
+    assert.ok(paths.some(p => near(p.prev.x,x-3) && near(p.next.x,x+3) && near(p.prev.y,y) && near(p.next.y,y)));
+    assert.ok(paths.some(p => near(p.prev.x,x) && near(p.next.x,x) && near(p.prev.y,y-3) && near(p.next.y,y+3)));
+  }
+});
+test("More also includes the real Offify result and does not change the source", async () => {
+  const session = createVariantSession(rectFixture);
+  const variant = await session.off();
+  assert.equal(variant.placement,"off");
+  assert.notEqual(variant.svg,session.source);
+  assert.ok(getPaths(variant.svg).some(p => near(p.prev.x,2) && near(p.prev.y,2) && near(p.next.x,22) && near(p.next.y,22)));
+  assert.equal(session.source,rectFixture);
+});
+test("More avoids a corner modifier that would entirely replace the original", async () => {
+  const session = createVariantSession(svg('<circle cx="18" cy="18" r="2"/>'));
+  assert.equal((await session.corner("bottom-right")).length,0);
+  assert.equal((await session.corner("top-left")).length,50);
+});
+test("More handles circular and Bézier geometry without permanent masks", async () => {
+  const input = svg('<circle cx="12" cy="12" r="9"/><path d="M4 5C6 24 20 2 21 21"/>');
+  const variants = await createVariantSession(input).corner("bottom-right");
+  assert.equal(variants.length,50);
+  const dot = byModifier(variants,"dot");
+  const paths = getPaths(dot.svg);
+  assert.ok(paths.some(p => p.type === "curve" || p.type === "arc"));
+  for (const p of paths) {
+    if (distance(p.prev,{x:18,y:18})<0.1 && distance(p.next,{x:18,y:18})<0.1) continue;
+    for (const point of pathToPoints(p,0.1))
+      assert.ok(distance(point,{x:18,y:18})>=CORNER_CLEARANCE-0.08, JSON.stringify(point));
+  }
+});
+test("More supports rectangular canvases and rejects invalid or empty sources", async () => {
+  const source = svg('<rect x="3" y="3" width="26" height="18" rx="3"/>',32,24);
+  const session = createVariantSession(source);
+  const plus = byModifier(await session.corner("bottom-right"),"plus");
+  assert.ok(plus.svg.includes('viewBox="0 0 32 24"'));
+  assert.ok(getPaths(plus.svg).some(p=>near(p.prev.x,23)&&near(p.next.x,29)&&near(p.prev.y,18)&&near(p.next.y,18)));
+  assert.throws(()=>createVariantSession(svg("")),/Draw an icon/);
+  assert.throws(()=>createVariantSession(svg('<path d="M2 2H6"/>',8,8)),/16/);
+});
+test("variant preview renders the generated paths and keeps display stroke separate", () => {
+  const React = require("react");
+  const { renderToStaticMarkup } = require("react-dom/server");
+  const { VariantPreview, MoreVariants } = require("../src/components/MoreVariants.tsx");
+  const variant = byModifier(createVariantSession(rectFixture).center,"plus");
+  for (const weight of [1,2,3]) {
+    const html=renderToStaticMarkup(React.createElement(VariantPreview,{svg:variant.svg,weight}));
+    assert.ok(html.includes(`stroke-width="${weight}"`));
+    assert.ok(html.includes('d="M9 12H15"'));
+    assert.ok(html.includes('rx="3"'));
+  }
+  assert.ok(variant.svg.includes('stroke-width="2"'));
+  const trigger=renderToStaticMarkup(React.createElement(MoreVariants,{value:rectFixture,onApply:()=>{}}));
+  assert.ok(trigger.includes("More"));
+  assert.ok(trigger.includes('aria-haspopup="dialog"'));
+});
+test("More does not invoke Inkscape for a corner with no intersecting geometry", async () => {
+  const session=createVariantSession(svg('<path d="M2 3H8"/>'));
+  const previousFetch=global.fetch;
+  global.fetch=()=>{ throw new Error("Unexpected native conversion"); };
+  try {
+    assert.equal((await session.corner("bottom-right")).length,50);
+  } finally { global.fetch=previousFetch; }
+});
+test("More reports a native error without changing the original and allows retry", async () => {
+  const session=createVariantSession(rectFixture);
+  const previousFetch=global.fetch;
+  global.fetch=async()=>new Response(JSON.stringify({message:"Engine temporarily unavailable"}),{status:503,headers:{"content-type":"application/json"}});
+  try {
+    await assert.rejects(session.corner("bottom-right"),/Engine temporarily unavailable/);
+    assert.equal(session.source,rectFixture);
+  } finally { global.fetch=previousFetch; }
+  assert.equal((await session.corner("bottom-right")).length,50);
 });

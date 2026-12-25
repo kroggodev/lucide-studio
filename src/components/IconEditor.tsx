@@ -30,6 +30,7 @@ import { toast } from "sonner";
 import { cutOut } from "@/lib/cut-out";
 import { cut } from "@/lib/cut";
 import { PixelPreview, PREVIEW_MODES, type PreviewMode } from "./PixelPreview";
+import { MoreVariants } from "./MoreVariants";
 import { INode } from "svgson";
 import { nodesToSvg } from "@/lib/nodes-to-svg";
 import { pathToPathNode } from "@/lib/path-to-path-node";
@@ -127,9 +128,15 @@ export const IconEditor = ({ value, onChange }: IconEditorProps) => {
   return (
     <div className="flex gap-5 flex-col lg:flex-row">
       <div className="flex flex-col gap-1.5 h-[min-content] w-full lg:w-[480px]">
-        <Label asChild>
-          <span>Preview</span>
-        </Label>
+        <div className="flex items-center justify-between gap-2">
+          <Label asChild><span>Preview</span></Label>
+          <MoreVariants value={value} onApply={svg => {
+            setNextValue(undefined);
+            setSelected([]);
+            if (previewMode === "pixel") setPreviewMode("medium");
+            onChange(svg);
+          }} />
+        </div>
         <div role="group" aria-label="Preview mode" className="grid grid-cols-4 gap-1 rounded-lg border p-1 bg-muted/40">
           {PREVIEW_MODES.map(({ id, label, detail }) => (
             <button key={id} type="button" aria-pressed={previewMode === id}
