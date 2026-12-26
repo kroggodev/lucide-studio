@@ -1,22 +1,12 @@
 # Lucide Studio — local development
 
-This fork's editor, stroke previews and native SVG operations run on your own computer. No external conversion hook or GitHub sign-in is needed for local editing.
+This fork's editor, stroke previews and SVG operations run inside your browser. No external conversion hook or GitHub sign-in is needed for local editing.
 
 ## Requirements
 
 - Node.js 22 or newer (tested on Node.js 24).
 - pnpm 10 (the lockfile uses pnpm 10).
-- Inkscape 1.4 installed on the machine running Next.js. See [Inkscape downloads](https://inkscape.org/release/).
-
-### Windows
-
-Install Inkscape once using its official installer. The local engine looks for it in PATH and in the default Program Files installation. If it is installed elsewhere, create `.env.local` with an absolute binary path, e.g.:
-
-```dotenv
-INKSCAPE_PATH="C:/Program Files/Inkscape/bin/inkscape.com"
-```
-
-On macOS the application bundle's default executable is also detected. On Linux, ensure `inkscape --version` works or set `INKSCAPE_PATH`.
+- **No Inkscape installation, local conversion API, or external SVG service required.**
 
 ## Run locally
 
@@ -25,7 +15,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open http://127.0.0.1:3000. Initial Node dependencies and Inkscape require a download; once installed, the editor, previews and SVG operations run without internet.
+Open http://127.0.0.1:3000. Initial Node dependencies require a download; once installed, the editor, previews and SVG operations run without internet.
 
 Production build and local automated tests:
 
@@ -35,7 +25,9 @@ pnpm test:local
 pnpm start
 ```
 
-Tests start an isolated local Next.js server automatically and require Inkscape. They check real vector outputs, rectangular and curved icons, multi-selection, request validation and preview markup.
+Tests start an isolated local Next.js server automatically. They check vector geometry, rectangular and curved icons, multi-selection, preview markup, and operation without network or Inkscape. For daily editing, use the production build (`pnpm start`) rather than leaving the development watcher running.
+
+An optional reference test compares output against an installed Inkscape CLI; on Linux/macOS use `TEST_INKSCAPE=1 pnpm test:local`, or on PowerShell set `$env:TEST_INKSCAPE='1'` before running the tests. The reference test is skipped by default.
 
 ## Editor controls
 
@@ -45,7 +37,9 @@ Tests start an isolated local Next.js server automatically and require Inkscape.
 
 ## Architecture and safety
 
-The editor sends a flat SVG containing only geometry paths to the same-origin `/api/convert-svg` route. Next.js invokes the installed Inkscape CLI without a shell, using an allowlist of the three supported actions, bounded SVG input, isolated temporary files, a process timeout and controlled concurrency. The development and production commands listen on loopback only. This is a single-user local engine, not an authenticated public conversion API; do not publish or reverse-proxy it to the internet.
+The geometry engine is implemented in TypeScript and bundled with the editor. Line/strip, line/circle and line/capsule intersections are calculated analytically. Curves are subdivided adaptively to locate intersections, then sliced using their original Bézier control points or elliptical arc parameters. Unaffected SVG primitives are preserved. For curved cuts, the sampling tolerance is 0.0005 SVG units (0.0001 for the thin cutter); tangencies closer than numerical tolerance may be treated as touching rather than cutting. Results are editable vector elements, not intersected raster images or permanent masks.
+
+The former server-side conversion endpoint and child processes have been removed. No extra runtime dependencies were added. The editor still runs in Next.js on Node.js, with GPU rendering available through the browser as usual.
 
 The built-in GitHub contribution and remote sharing integrations remain optional and require network access and appropriate configuration. The external analytics and build-time Google font request were removed. The previous `HOOK_URL` and `HOOK_SIGNATURE` settings are no longer needed.
 
@@ -59,4 +53,4 @@ Open **More** beside the preview. The gallery has 50 compact modifiers grouped i
 - The corner engine uses one circular exclusion cut per position (when needed), preserves geometry outside that zone and reuses the cut for all 50 templates. Centered variants preserve the surrounding outline and replace its interior artwork. Up to 250 combinations plus Off are available per icon. Smaller or open icons may have fewer applicable placements.
 - The generated SVGs contain real, editable paths and shapes, never an overlay, clipping mask or raster image. The standard export stroke is 2 px regardless of preview mode. The engine currently supports 16–256 px canvases and up to 512 source segments; the clearance is intentionally conservative to prevent collisions.
 
-No dependency on the online Lucide Studio variant generator is used. Native conversion runs only on the local Inkscape service.
+No dependency on the online Lucide Studio variant generator is used. All SVG geometry operations execute in the browser; the Next.js server does not perform conversions.

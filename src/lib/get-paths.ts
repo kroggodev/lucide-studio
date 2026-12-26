@@ -101,7 +101,8 @@ const convertToPathNode = (
       name: node.name,
     };
   }
-  return { d: toPath(node).replace(/z$/i, ""), name: node.name };
+  const d: string = toPath(node);
+  return { d: node.name === "polygon" ? d : d.replace(/z$/i, ""), name: node.name };
 };
 
 const extractNodes = (node: INode): INode[] => {
@@ -222,6 +223,7 @@ const _getPaths = (src: string) => {
     switch (c.type) {
       case SVGPathData.MOVE_TO: {
         prev = c;
+        prevCP = undefined;
         start = c;
         break;
       }
@@ -284,6 +286,7 @@ const _getPaths = (src: string) => {
       }
       case SVGPathData.QUAD_TO: {
         assert(prev);
+        prevCP = { x: c.x1, y: c.y1 };
         addCurve(c, c, {
           cp1: { x: prev.x + (2 / 3) * (c.x1 - prev.x), y: prev.y + (2 / 3) * (c.y1 - prev.y) },
           cp2: { x: c.x + (2 / 3) * (c.x1 - c.x), y: c.y + (2 / 3) * (c.y1 - c.y) },
@@ -292,39 +295,15 @@ const _getPaths = (src: string) => {
       }
       case SVGPathData.SMOOTH_QUAD_TO: {
         assert(prev);
-        const backTrackCP = (
-          index: number,
-          currentPoint: { x: number; y: number },
-        ): { x: number; y: number } => {
-          const previousCommand = commands[index - 1];
-          if (!previousCommand) {
-            return currentPoint;
-          }
-          if (previousCommand.type === SVGPathData.QUAD_TO) {
-            return {
-              x: previousCommand.relative
-                ? currentPoint.x - (previousCommand.x1 - previousCommand.x)
-                : currentPoint.x - (previousCommand.x1 - currentPoint.x),
-              y: previousCommand.relative
-                ? currentPoint.y - (previousCommand.y1 - previousCommand.y)
-                : currentPoint.y - (previousCommand.y1 - currentPoint.y),
-            };
-          }
-          if (previousCommand.type === SVGPathData.SMOOTH_QUAD_TO) {
-            if (!prevCP) {
-              return currentPoint;
-            }
-            return {
-              x: currentPoint.x - (prevCP.x - currentPoint.x),
-              y: currentPoint.y - (prevCP.y - currentPoint.y),
-            };
-          }
-          return currentPoint;
-        };
-        prevCP = backTrackCP(i, prev);
+        const control: Point =
+          prevCP && previousCommand && (previousCommand.type === SVGPathData.QUAD_TO ||
+            previousCommand.type === SVGPathData.SMOOTH_QUAD_TO)
+            ? { x: 2 * prev.x - prevCP.x, y: 2 * prev.y - prevCP.y }
+            : { x: prev.x, y: prev.y };
+        prevCP = control;
         addCurve(c, c, {
-          cp1: { x: prevCP.x, y: prevCP.y },
-          cp2: { x: prevCP.x, y: prevCP.y },
+          cp1: { x: prev.x + (2 / 3) * (control.x - prev.x), y: prev.y + (2 / 3) * (control.y - prev.y) },
+          cp2: { x: c.x + (2 / 3) * (control.x - c.x), y: c.y + (2 / 3) * (control.y - c.y) },
         });
         break;
       }

@@ -1,7 +1,7 @@
 import { parseSync, type INode } from "svgson";
 import { SVGPathData } from "svg-pathdata";
 import Commander from "svg-path-commander";
-import { convertSvg } from "@/lib/convert-svg";
+import { circleRegion, clipElement } from "@/lib/vector-geometry";
 import { format } from "@/lib/format";
 import { getCommands, getNodes, getPaths, type Path, type Point } from "@/lib/get-paths";
 import { getPathBounds } from "@/lib/get-path-bounds";
@@ -60,17 +60,11 @@ function getGeometry(svg: string): Geometry[] {
   }).filter(group => group.paths.length > 0);
 }
 function readSource(value: string) {
-  let svg = format(value);
+  const svg = format(value);
   const source = parseSync(svg);
   const width = Number(source.attributes.width), height = Number(source.attributes.height);
   if (![width, height].every(n => Number.isInteger(n) && n >= 16 && n <= 256)) {
     throw new Error("Variants support icon canvases from 16 × 16 to 256 × 256.");
-  }
-  // The editor's existing polygon conversion drops the closing segment.
-  // Normalize polygons to explicit closed paths before calculating clearances.
-  if (source.children.some(node => node.name === "polygon")) {
-    svg = format(nodesToSvg(source.children.map(node => node.name === "polygon"
-      ? pathNode("M" + node.attributes.points + "Z") : node), height, width));
   }
   const paths = getPaths(svg);
   if (paths.length === 0) throw new Error("Draw an icon before generating variants.");
@@ -137,37 +131,18 @@ function boundsDistance(d: string, anchor: Point) {
   const maxY = Math.max(Math.abs(b.y - anchor.y), Math.abs(b.y + b.height - anchor.y));
   return { min: Math.hypot(dx, dy), max: Math.hypot(maxX, maxY) };
 }
-function outside(path: Path, anchor: Point): boolean {
-  return samples(path).every(point => distance(point, anchor) >= CORNER_CLEARANCE - EDGE_TOLERANCE);
-}
-
 async function prepareCorner(source: Source, placement: CornerPlacement): Promise<VariantBase | null> {
   const anchor = cornerAnchor(source, placement);
+  const region = circleRegion(anchor, CORNER_CLEARANCE);
   const kept: INode[] = [];
-  const cut: string[] = [];
   for (const group of source.geometry) {
     const bounds = boundsDistance(group.d, anchor);
     if (bounds.min >= CORNER_CLEARANCE) kept.push(group.node);
-    else if (bounds.max >= CORNER_CLEARANCE) cut.push(group.d);
-    // A shape entirely within the reserved area is removed.
-  }
-  if (cut.length) {
-    const { x, y } = anchor, r = CORNER_CLEARANCE;
-    const cutter = pathNode(`M${x - r} ${y}A${r} ${r} 0 1 1 ${x + r} ${y}A${r} ${r} 0 1 1 ${x - r} ${y}Z`, { id: "mask" });
-    const input = nodesToSvg([pathNode(cut.join(" ")), cutter], source.height, source.width);
-    const output = format(await convertSvg(input, ["select-all", "path-cut"]));
-    for (const group of getGeometry(output)) {
-      // Inkscape splits the curves at the cutter boundary. Keep complete
-      // outer fragments (including their Bézier curves), never a mask.
-      if (group.paths.every(path => outside(path, anchor))) {
-        kept.push(pathNode(new SVGPathData(group.d).toAbs().round(1000).encode()));
-      }
-      else {
-        // A compound path can contain independent cut fragments.
-        kept.push(...group.paths.filter(path => outside(path, anchor)).map(path =>
-          pathNode(new SVGPathData(path.d).toAbs().round(1000).encode())));
-      }
+    else if (bounds.max >= CORNER_CLEARANCE) {
+      const result = clipElement(group.paths, region);
+      kept.push(...(result.changed ? result.nodes : [group.node]));
     }
+    // A shape entirely within the reserved area is removed.
   }
   if (!kept.length || !getPaths(nodesToSvg(kept, source.height, source.width)).length) return null;
   return { placement, anchor, width: source.width, height: source.height, nodes: kept };
@@ -189,7 +164,7 @@ export function composeVariants(base: VariantBase | null): IconVariant[] {
 }
 
 // One session per source SVG. Every corner uses a single shared cut and
-// results are cached; serialization avoids exceeding the local API's limit.
+// results are cached and computed directly in the browser.
 export function createVariantSession(value: string) {
   const source = readSource(value);
   const center = prepareCenter(source);
